@@ -224,17 +224,22 @@ public class ToolSourceGenerator : IIncrementalGenerator
 			}
 			else if (pType.StartsWith("bool", StringComparison.OrdinalIgnoreCase))
 			{
+				// the tool invoker passes the values as strings, so they have to be converted instead of being cast
+				var conversion = pType.EndsWith("?", StringComparison.Ordinal)
+					? $@"(string.IsNullOrEmpty(args[""{pName}""]?.ToString()) ? (bool?)null : Convert.ToBoolean(args[""{pName}""]))"
+					: $@"Convert.ToBoolean(args[""{pName}""])";
+
 				if (!p.IsOptional)
 				{
-					paramLines.Add($@"            {pType} {safeName} = ({pType})args[""{pName}""];");
+					paramLines.Add($@"            {pType} {safeName} = {conversion};");
 				}
 				else if (p.ExplicitDefaultValue is bool defaultBoolValue)
 				{
-					paramLines.Add($@"            {pType} {safeName} = args.ContainsKey(""{pName}"") ? ({pType})args[""{pName}""] : {defaultBoolValue.ToString().ToLowerInvariant()};");
+					paramLines.Add($@"            {pType} {safeName} = args.ContainsKey(""{pName}"") ? {conversion} : {defaultBoolValue.ToString().ToLowerInvariant()};");
 				}
 				else
 				{
-					paramLines.Add($@"            {pType} {safeName} = args.ContainsKey(""{pName}"") ? ({pType})args[""{pName}""] : null;");
+					paramLines.Add($@"            {pType} {safeName} = args.ContainsKey(""{pName}"") ? {conversion} : null;");
 				}
 			}
 			else if (IsNumericType(tName))

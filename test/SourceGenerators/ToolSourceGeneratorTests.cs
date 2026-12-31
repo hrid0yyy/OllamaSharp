@@ -1,4 +1,7 @@
+using System.Text.Json;
 using NUnit.Framework;
+using OllamaSharp.Models.Chat;
+using OllamaSharp.Tools;
 using Shouldly;
 
 namespace Tests.SourceGenerators;
@@ -174,11 +177,11 @@ public class Test
 			result.GeneratedTool.Function.Parameters.Properties["nullableOptionalNull"].Description.ShouldBe("An optional nullable boolean with null default");
 			result.GeneratedTool.Function.Parameters.Properties["nullableOptionalTrue"].Description.ShouldBe("An optional nullable boolean with true default");
 
-			result.GeneratedCode.ShouldContain("bool required = (bool)args[\"required\"];");
-			result.GeneratedCode.ShouldContain("bool? nullableRequired = (bool?)args[\"nullableRequired\"];");
-			result.GeneratedCode.ShouldContain("bool optionalTrue = args.ContainsKey(\"optionalTrue\") ? (bool)args[\"optionalTrue\"] : true;");
-			result.GeneratedCode.ShouldContain("bool? nullableOptionalNull = args.ContainsKey(\"nullableOptionalNull\") ? (bool?)args[\"nullableOptionalNull\"] : null;");
-			result.GeneratedCode.ShouldContain("bool? nullableOptionalTrue = args.ContainsKey(\"nullableOptionalTrue\") ? (bool?)args[\"nullableOptionalTrue\"] : true;");
+			result.GeneratedCode.ShouldContain("bool required = Convert.ToBoolean(args[\"required\"]);");
+			result.GeneratedCode.ShouldContain("bool? nullableRequired = (string.IsNullOrEmpty(args[\"nullableRequired\"]?.ToString()) ? (bool?)null : Convert.ToBoolean(args[\"nullableRequired\"]));");
+			result.GeneratedCode.ShouldContain("bool optionalTrue = args.ContainsKey(\"optionalTrue\") ? Convert.ToBoolean(args[\"optionalTrue\"]) : true;");
+			result.GeneratedCode.ShouldContain("bool? nullableOptionalNull = args.ContainsKey(\"nullableOptionalNull\") ? (string.IsNullOrEmpty(args[\"nullableOptionalNull\"]?.ToString()) ? (bool?)null : Convert.ToBoolean(args[\"nullableOptionalNull\"])) : null;");
+			result.GeneratedCode.ShouldContain("bool? nullableOptionalTrue = args.ContainsKey(\"nullableOptionalTrue\") ? (string.IsNullOrEmpty(args[\"nullableOptionalTrue\"]?.ToString()) ? (bool?)null : Convert.ToBoolean(args[\"nullableOptionalTrue\"])) : true;");
 		}
 
 		/// <summary>
@@ -369,6 +372,58 @@ public class Test
 			var result = RunGenerator(code);
 			var toolResult = await InvokeTool(result, new() { ["location"] = "Berlin", ["unit"] = "Fahrenheit" });
 			toolResult.ShouldBe("It's cold at only 6° Fahrenheit in Berlin.");
+		}
+
+		/// <summary>
+		/// Tests that boolean arguments sent by the AI model are converted, no matter if they are sent as JSON booleans or as strings.
+		/// </summary>
+		[TestCase("""{"a":true,"b":false,"c":false,"d":true}""", "True|False|False|True")]
+		[TestCase("""{"a":"true","b":"false","c":"false","d":"true"}""", "True|False|False|True")]
+		[TestCase("""{"a":false,"b":null,"d":null}""", "False||True|")]
+		[TestCase("""{"a":true,"b":true}""", "True|True|True|")]
+		public async Task Converts_Boolean_Arguments_From_Tool_Calls(string arguments, string expected)
+		{
+			var code = """
+namespace TestNamespace;
+public class Test
+{
+	[OllamaTool]
+	public static string Foo(bool a, bool? b, bool c = true, bool? d = null) => $"{a}|{b}|{c}|{d}";
+}
+""";
+
+			var result = RunGenerator(code);
+			var toolCall = new Message.ToolCall
+			{
+				Function = new Message.Function
+				{
+					Name = "Foo",
+					Arguments = JsonSerializer.Deserialize<Dictionary<string, object?>>(arguments)
+				}
+			};
+
+			var toolResult = await new DefaultToolInvoker().InvokeAsync(toolCall, [result.GeneratedTool!], CancellationToken.None);
+			toolResult.Result.ShouldBe(expected);
+		}
+
+		/// <summary>
+		/// Tests that boolean arguments can still be passed as actual boolean values.
+		/// </summary>
+		[Test]
+		public async Task Accepts_Boolean_Values()
+		{
+			var code = """
+namespace TestNamespace;
+public class Test
+{
+	[OllamaTool]
+	public static string Foo(bool a, bool? b, bool c = true, bool? d = null) => $"{a}|{b}|{c}|{d}";
+}
+""";
+
+			var result = RunGenerator(code);
+			var toolResult = await InvokeTool(result, new() { ["a"] = true, ["b"] = null, ["c"] = false, ["d"] = true });
+			toolResult.ShouldBe("True||False|True");
 		}
 
 		/// <summary>
